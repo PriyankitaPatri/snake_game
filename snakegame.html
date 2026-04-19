@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Advanced Snake - Retro Arcade</title>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0a0a0f;display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:'Press Start 2P',monospace;color:#fff}
+  #sg-wrap{background:#0a0a0f;padding:16px;display:flex;flex-direction:column;align-items:center}
+  #sg-hud{display:flex;gap:24px;margin-bottom:12px;font-size:9px}
+  .sg-hud-box{background:#111;border:2px solid #333;padding:6px 12px;text-align:center}
+  .sg-hud-label{color:#888;font-size:7px;margin-bottom:4px}
+  .sg-hud-val{color:#ffe600;font-size:11px}
+  #sg-canvas{border:3px solid #444;image-rendering:pixelated;cursor:none;background:#0d0d14;display:block}
+  #sg-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,0.82)}
+  #sg-ctr{position:relative;display:inline-block}
+  #sg-msg{font-family:'Press Start 2P',monospace;text-align:center;line-height:2.2}
+  #sg-msg h2{font-size:16px;color:#ffe600;margin-bottom:12px;letter-spacing:2px}
+  #sg-msg p{font-size:8px;color:#aaa;margin-bottom:6px}
+  #sg-msg .hi{color:#ff4444}
+  #sg-btn{margin-top:16px;background:#ffe600;color:#000;border:none;font-family:'Press Start 2P',monospace;font-size:9px;padding:10px 20px;cursor:pointer}
+  #sg-btn:hover{background:#fff}
+  #sg-lives{display:flex;gap:6px;align-items:center}
+  .sg-life{width:10px;height:10px;background:#3de86a;display:inline-block}
+  #sg-mobile{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:12px}
+  .sg-dpad-row{display:flex;gap:4px}
+  .sg-dbtn{background:#222;border:2px solid #444;color:#aaa;font-size:8px;width:36px;height:36px;cursor:pointer;font-family:'Press Start 2P',monospace;display:flex;align-items:center;justify-content:center;user-select:none}
+  .sg-dbtn:active{background:#333}
+  #sg-level-bar{width:320px;background:#111;border:2px solid #333;height:10px;margin-top:6px;overflow:hidden}
+  #sg-level-fill{height:100%;background:#ffe600;transition:width 0.3s}
+  #sg-bonus-msg{position:absolute;top:8px;left:50%;transform:translateX(-50%);font-size:8px;color:#ffe600;pointer-events:none;white-space:nowrap;opacity:0;transition:opacity 0.3s}
+</style>
+</head>
+<body>
+<div id="sg-wrap">
+  <div id="sg-hud">
+    <div class="sg-hud-box"><div class="sg-hud-label">SCORE</div><div class="sg-hud-val" id="sg-score">0</div></div>
+    <div class="sg-hud-box"><div class="sg-hud-label">BEST</div><div class="sg-hud-val" id="sg-best">0</div></div>
+    <div class="sg-hud-box"><div class="sg-hud-label">LEVEL</div><div class="sg-hud-val" id="sg-level">1</div></div>
+    <div class="sg-hud-box"><div class="sg-hud-label">LIVES</div><div id="sg-lives"></div></div>
+  </div>
+  <div id="sg-level-bar"><div id="sg-level-fill" style="width:0%"></div></div>
+  <div id="sg-ctr" style="margin-top:8px">
+    <canvas id="sg-canvas" width="320" height="320"></canvas>
+    <div id="sg-bonus-msg" id="sg-bonus-msg"></div>
+    <div id="sg-overlay">
+      <div id="sg-msg">
+        <h2>SNAKE</h2>
+        <p>Arrow keys or WASD to move</p>
+        <p>Eat <span style="color:#3de86a">&#9632;</span> food &nbsp; Avoid <span style="color:#ff4444">&#9632;</span> walls</p>
+        <p style="margin-top:8px">&#9733; Bonus items appear randomly</p>
+        <p style="margin-top:8px;color:#44aaff">» Slow &nbsp; &#9733; Score &nbsp; + Grow</p>
+        <button id="sg-btn" onclick="sgStart()">START GAME</button>
+      </div>
+    </div>
+  </div>
+  <div id="sg-mobile">
+    <div class="sg-dpad-row"><div class="sg-dbtn" id="btn-u">&#9650;</div></div>
+    <div class="sg-dpad-row">
+      <div class="sg-dbtn" id="btn-l">&#9664;</div>
+      <div class="sg-dbtn" style="opacity:0.2;cursor:default"></div>
+      <div class="sg-dbtn" id="btn-r">&#9654;</div>
+    </div>
+    <div class="sg-dpad-row"><div class="sg-dbtn" id="btn-d">&#9660;</div></div>
+  </div>
+</div>
+
+<script>
+const COLS=20,ROWS=20,TILE=16;
+const canvas=document.getElementById('sg-canvas');
+const ctx=canvas.getContext('2d');
+const overlay=document.getElementById('sg-overlay');
+const msgEl=document.getElementById('sg-msg');
+const bonusMsgEl=document.getElementById('sg-bonus-msg');
+
+let snake,dir,nextDir,food,obstacles,bonus,score,best=0,level,lives,gameLoop,ticks,bonusTimer;
+let running=false,slowTicks=0;
+
+const LEVELS=[
+  {speed:150,obstCount:0,foodToNext:5},
+  {speed:130,obstCount:3,foodToNext:8},
+  {speed:110,obstCount:6,foodToNext:10},
+  {speed:90,obstCount:10,foodToNext:12},
+  {speed:70,obstCount:14,foodToNext:15},
+];
+
+function getLevelCfg(){return LEVELS[Math.min(level-1,LEVELS.length-1)];}
+function rnd(max){return Math.floor(Math.random()*max);}
+
+function empty(x,y){
+  if(snake.some(s=>s.x===x&&s.y===y))return false;
+  if(obstacles.some(o=>o.x===x&&o.y===y))return false;
+  return true;
+}
+
+function randPos(){
+  let x,y,tries=0;
+  do{x=rnd(COLS);y=rnd(ROWS);tries++;}while(!empty(x,y)&&tries<300);
+  return{x,y};
+}
+
+function spawnFood(){food=randPos();}
+
+function spawnObstacles(){
+  obstacles=[];
+  const cfg=getLevelCfg();
+  for(let i=0;i<cfg.obstCount;i++){
+    const p=randPos();
+    obstacles.push({...p});
+    if(Math.random()<0.5){
+      const horiz=Math.random()<0.5;
+      for(let j=1;j<3;j++){
+        const nx=horiz?p.x+j:p.x,ny=horiz?p.y:p.y+j;
+        if(nx<COLS&&ny<ROWS)obstacles.push({x:nx,y:ny});
+      }
+    }
+  }
+}
+
+function spawnBonus(){
+  if(bonus)return;
+  const p=randPos();
+  const types=['star','slow','grow'];
+  bonus={...p,type:types[rnd(types.length)],ttl:120};
+}
+
+function showBonusMsg(text,color){
+  bonusMsgEl.textContent=text;
+  bonusMsgEl.style.color=color;
+  bonusMsgEl.style.opacity='1';
+  setTimeout(()=>bonusMsgEl.style.opacity='0',1200);
+}
+
+function sgStart(){
+  overlay.style.display='none';
+  score=0;level=1;lives=3;ticks=0;bonusTimer=0;slowTicks=0;
+  snake=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+  dir={x:1,y:0};nextDir={x:1,y:0};
+  obstacles=[];bonus=null;
+  spawnObstacles();spawnFood();
+  running=true;
+  updateHUD();
+  if(gameLoop)clearInterval(gameLoop);
+  gameLoop=setInterval(tick,getLevelCfg().speed);
+  render();
+}
+
+function tick(){
+  if(!running)return;
+  dir={...nextDir};
+  const head={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
+
+  if(head.x<0||head.x>=COLS||head.y<0||head.y>=ROWS){die();return;}
+  if(snake.some(s=>s.x===head.x&&s.y===head.y)){die();return;}
+  if(obstacles.some(o=>o.x===head.x&&o.y===head.y)){die();return;}
+
+  snake.unshift(head);
+  let grew=false;
+
+  if(head.x===food.x&&head.y===food.y){
+    score+=10*level;grew=true;ticks++;bonusTimer++;
+    if(bonusTimer%4===0)spawnBonus();
+    const cfg=getLevelCfg();
+    document.getElementById('sg-level-fill').style.width=Math.min(100,(ticks%cfg.foodToNext/cfg.foodToNext)*100)+'%';
+    if(ticks>0&&ticks%cfg.foodToNext===0){
+      level=Math.min(level+1,LEVELS.length);
+      showBonusMsg('LEVEL UP!','#ffe600');
+      clearInterval(gameLoop);
+      gameLoop=setInterval(tick,getLevelCfg().speed);
+      spawnObstacles();
+    }
+    spawnFood();
+  }
+
+  if(bonus&&head.x===bonus.x&&head.y===bonus.y){
+    applyBonus(bonus.type);
+    bonus=null;
+  }
+
+  if(!grew)snake.pop();
+
+  if(bonus){bonus.ttl--;if(bonus.ttl<=0)bonus=null;}
+  if(slowTicks>0){slowTicks--;if(slowTicks===0)resetSpeed();}
+
+  updateHUD();render();
+}
+
+function applyBonus(type){
+  if(type==='star'){score+=50*level;showBonusMsg('+'+50*level+' BONUS!','#ffd700');}
+  else if(type==='slow'){slowTicks=40;clearInterval(gameLoop);gameLoop=setInterval(tick,Math.min(220,getLevelCfg().speed*2));showBonusMsg('SLOW MODE!','#44aaff');}
+  else if(type==='grow'){for(let i=0;i<3;i++)snake.push({...snake[snake.length-1]});showBonusMsg('SNAKE GROWS!','#ff8800');}
+}
+
+function resetSpeed(){clearInterval(gameLoop);gameLoop=setInterval(tick,getLevelCfg().speed);}
+
+function die(){
+  lives--;
+  if(lives<=0){
+    running=false;clearInterval(gameLoop);
+    if(score>best)best=score;
+    overlay.style.display='flex';
+    msgEl.innerHTML=`<h2>GAME OVER</h2><p>SCORE: <span style="color:#ffe600">${score}</span></p><p class="hi">BEST: ${best}</p><button id="sg-btn" onclick="sgStart()">PLAY AGAIN</button>`;
+    render();return;
+  }
+  showBonusMsg('LIFE LOST!','#ff4444');
+  snake=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+  dir={x:1,y:0};nextDir={x:1,y:0};bonus=null;
+  spawnFood();render();
+}
+
+function updateHUD(){
+  document.getElementById('sg-score').textContent=score;
+  document.getElementById('sg-best').textContent=Math.max(best,score);
+  document.getElementById('sg-level').textContent=level;
+  const lv=document.getElementById('sg-lives');
+  lv.innerHTML='';
+  for(let i=0;i<lives;i++)lv.innerHTML+='<span class="sg-life"></span>';
+}
+
+const COLORS={
+  bg:'#0d0d14',grid:'#13131e',
+  snake_head:'#ffe600',snake_body:'#3de86a',snake_tail:'#1a9940',
+  food:'#ff6bdc',wall:'#ff4444',
+  bonus_star:'#ffd700',bonus_slow:'#44aaff',bonus_grow:'#ff8800',
+};
+
+function drawCheckerPupil(x,y){
+  ctx.fillStyle='#0a0a0f';
+  const px=x*TILE,py=y*TILE;
+  if(dir.x===1){ctx.fillRect(px+10,py+3,3,3);ctx.fillRect(px+10,py+10,3,3);}
+  else if(dir.x===-1){ctx.fillRect(px+3,py+3,3,3);ctx.fillRect(px+3,py+10,3,3);}
+  else if(dir.y===1){ctx.fillRect(px+3,py+10,3,3);ctx.fillRect(px+10,py+10,3,3);}
+  else{ctx.fillRect(px+3,py+3,3,3);ctx.fillRect(px+10,py+3,3,3);}
+}
+
+const bonusGlyph={star:'★',slow:'»',grow:'+'};
+
+function render(){
+  ctx.fillStyle=COLORS.bg;ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=COLORS.grid;
+  for(let x=0;x<COLS;x++)for(let y=0;y<ROWS;y++){if((x+y)%2===0)ctx.fillRect(x*TILE,y*TILE,TILE,TILE);}
+
+  obstacles.forEach(o=>{
+    ctx.fillStyle=COLORS.wall;ctx.fillRect(o.x*TILE,o.y*TILE,TILE,TILE);
+    ctx.fillStyle='rgba(0,0,0,0.4)';ctx.fillRect(o.x*TILE+2,o.y*TILE+2,TILE-4,TILE-4);
+  });
+
+  if(food){
+    ctx.fillStyle=COLORS.food;ctx.fillRect(food.x*TILE+2,food.y*TILE+2,TILE-4,TILE-4);
+    ctx.fillStyle='rgba(255,255,255,0.6)';ctx.fillRect(food.x*TILE+4,food.y*TILE+4,4,4);
+  }
+
+  if(bonus){
+    const c={star:COLORS.bonus_star,slow:COLORS.bonus_slow,grow:COLORS.bonus_grow}[bonus.type];
+    const flash=Math.floor(Date.now()/200)%2===0;
+    ctx.fillStyle=flash?c:'rgba(255,255,255,0.8)';
+    ctx.fillRect(bonus.x*TILE+1,bonus.y*TILE+1,TILE-2,TILE-2);
+    ctx.fillStyle='#000';ctx.font='bold 10px monospace';ctx.textAlign='center';
+    ctx.fillText(bonusGlyph[bonus.type],bonus.x*TILE+TILE/2,bonus.y*TILE+TILE-3);
+  }
+
+  snake.forEach((seg,i)=>{
+    const color=i===0?COLORS.snake_head:i<snake.length*0.4?COLORS.snake_body:COLORS.snake_tail;
+    ctx.fillStyle=color;ctx.fillRect(seg.x*TILE+1,seg.y*TILE+1,TILE-2,TILE-2);
+    if(i===0)drawCheckerPupil(seg.x,seg.y);
+    if(i>0&&i%3===0){ctx.fillStyle='rgba(255,255,255,0.1)';ctx.fillRect(seg.x*TILE+5,seg.y*TILE+5,4,4);}
+  });
+}
+
+document.addEventListener('keydown',e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d',' '].includes(e.key))e.preventDefault();
+  const map={ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0},
+    w:{x:0,y:-1},s:{x:0,y:1},a:{x:-1,y:0},d:{x:1,y:0}};
+  const nd=map[e.key];
+  if(nd&&!(nd.x===-dir.x&&nd.y===-dir.y))nextDir=nd;
+});
+
+document.getElementById('btn-u').addEventListener('click',()=>{if(dir.y!==1)nextDir={x:0,y:-1};});
+document.getElementById('btn-d').addEventListener('click',()=>{if(dir.y!==-1)nextDir={x:0,y:1};});
+document.getElementById('btn-l').addEventListener('click',()=>{if(dir.x!==1)nextDir={x:-1,y:0};});
+document.getElementById('btn-r').addEventListener('click',()=>{if(dir.x!==-1)nextDir={x:1,y:0};});
+
+render();
+setInterval(()=>{if(running)render();},50);
+</script>
+</body>
+</html>
